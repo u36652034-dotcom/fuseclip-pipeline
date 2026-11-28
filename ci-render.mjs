@@ -1,0 +1,244 @@
+// ci-render.mjs — drive the real FuseClip app end to end on a headless
+// runner (GitHub Actions). Node stdlib only. No wrapper state is faked:
+// the app itself transcribes, finds the clips and renders them.
+//
+// Flow (the same one proven here on 2026-11-27):
+//   web server -> wizard step1/step2 (creates the app project) ->
+//   provider (Sensenova) + set fields -> start-clipping -> poll state
+//   until clips found -> stop app, apply the Uchhaal pink style object
+//   (uchhaal-pink-style.json, copied from the proven Mansplain project)
+//   -> relaunch, click the project card -> Approve all -> Continue ->
+//   Next -> Next (render starts on its own) -> poll until outputs exist
+//   -> copy the rendered mp4s to ./outputs/ -> write the batch manifest
+//   (<batch-id>.txt and <batch-id>.json: FuseClip title, caption style,
+//   score and reason for each clip, from the app's own project file)
+//
+// Env: SENSENOVA_API_KEY (required), SENSENOVA_BASE_URL,
+// SENSENOVA_MODEL, BATCH_ID (default: auto-generated),
+// CLIPS (default 5), PRESET (default pop-up), CLIP_LENGTH (default 30).
+// Usage: node ci-render.mjs <video.mp4>
+//
+// First-run note: the exact transcription time on a 2-vCPU runner is
+// untested — a 52-min episode took ~22 min here on 1.5 shared CPUs, so
+// discovery polls for up to 3 h. If a run times out, split the video
+// into ~4 min chunks and run one job per chunk.
+import { spawn, execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import fs from 'node:fs';
+import path from 'node:path';
+import os from 'node:os';
+
+const execFileP = promisify(execFile);
+const ROOT = path.dirname(new URL(import.meta.url).pathname);
+const API = 'http://127.0.0.1:8901';
+const CONFIG_DIR = path.join(os.homedir(), '.config', 'fuseclip', 'projects');
+const VIDEOS_DIR = path.join(os.homedir(), 'Videos', 'FuseClip');
+
+const VIDEO = process.argv[2];
+const KEY = process.env.SENSENOVA_API_KEY;
+const BASE_URL = process.env.SENSENOVA_BASE_URL || 'https://token.sensenova.ai/v1';
+const MODEL = process.env.SENSENOVA_MODEL || 'sensenova-6.8-flash-lite';
+const BATCH_ID = process.env.BATCH_ID
+  || new Date().toISOString().slice(0, 16).replace(/[-T:]/g, '') + '-' + Math.floor(Math.random() * 900 + 100);
+const CLIPS = Number(process.env.CLIPS || 5);
+const PRESET = process.env.PRESET || 'pop-up';
+const CLIP_LENGTH = Number(process.env.CLIP_LENGTH || 30);
+if (!VIDEO) { console.error('usage: node ci-render.mjs <video.mp4>'); process.exit(2); }
+if (!KEY) { console.error('SENSENOVA_API_KEY is required'); process.exit(2); }
+if (!fs.existsSync(VIDEO)) { console.error('video not found:', VIDEO); process.exit(2); }
+
+const log = (...a) => console.log(new Date().toISOString(), ...a);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+async function run(cmd, args, opts = {}) {
+  const { stdout, stderr } = await execFileP(cmd, args, { cwd: ROOT, ...opts });
+  if (stderr) process.stderr.write(stderr);
+  return stdout;
+}
+async function driver(...args) {
+  const out = await run('node', ['app-driver.mjs', ...args]);
+  return JSON.parse(out);
+}
+async function click(text) {
+  const out = await run('node', ['dev-click.mjs', text]);
+  return JSON.parse(out);
+}
+async function api(p, body) {
+  const r = await fetch(API + p, {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  if (!r.ok) throw new Error(`POST ${p} -> ${r.status}: ${await r.text()}`);
+  return r.json();
+}
+async function waitPort(port, timeoutMs = 30000) {
+  const t0 = Date.now();
+  while (Date.now() - t0 < timeoutMs) {
+    try { await fetch(`http://127.0.0.1:${port}/`); return; } catch { await sleep(1000); }
+  }
+  throw new Error(`port ${port} did not come up in ${timeoutMs}ms`);
+}
+
+let server = null;
+let appProjectId = null;
+let appTitle = null;
+try {
+  // 1. Web server (wizard API) + app
+  log('starting web server');
+  server = spawn('node', ['web/server.mjs'], { cwd: ROOT, stdio: 'ignore', detached: true });
+  await waitPort(8901);
+  log('launching FuseClip app');
+  await driver('launch');
+
+  // 2. Project via the wizard API (proven: step1 + step2 creates the app project)
+  const absVideo = path.resolve(VIDEO);
+  const name = path.basename(absVideo, path.extname(absVideo));
+  const s1 = await api('/api/wizard/step1', { video: absVideo, name });
+  const wrapperId = s1.project?.id || s1.id;
+  log('wrapper project:', wrapperId);
+  await api('/api/wizard/step2', {
+    id: wrapperId, model: 'tiny', language: 'en', captionsMode: 'burn',
+    clipLength: CLIP_LENGTH, count: CLIPS, aspect: '9:16',
+    quality: '1080p', subject: 'face-tracking',
+  });
+  // the app project is the newest one in ~/.config/fuseclip/projects
+  const files = fs.readdirSync(CONFIG_DIR)
+    .filter((f) => f.startsWith('proj_') && f.endsWith('.json'))
+    .map((f) => ({ f, m: fs.statSync(path.join(CONFIG_DIR, f)).mtimeMs }))
+    .sort((a, b) => b.m - a.m);
+  if (!files.length) throw new Error('no app project file after step2');
+  appProjectId = files[0].f.replace('.json', '');
+  appTitle = JSON.parse(fs.readFileSync(path.join(CONFIG_DIR, files[0].f), 'utf8')).title;
+  log('app project:', appProjectId, 'title:', appTitle);
+
+  // 3. Provider + settings, then start clipping
+  await driver('provider', '--base-url', BASE_URL,
+    '--model', MODEL, '--api-key', KEY);
+  await driver('set', 'model', 'tiny');
+  await driver('set', 'language', 'english');
+  await driver('set', 'clips', String(CLIPS));
+  await driver('set', 'clipLength', String(CLIP_LENGTH));
+  const st0 = await driver('state');
+  if (!st0.startClippingEnabled) throw new Error('Start clipping is disabled after provider setup: ' + JSON.stringify(st0.provider));
+  log('starting clipping');
+  await driver('start-clipping');
+
+  // 4. Poll until the clips are found (transcription is the slow part)
+  const t0 = Date.now();
+  for (;;) {
+    const st = await driver('state');
+    const n = (st.clips || []).length;
+    const pct = st.transcribePercent ?? st.progress ?? '';
+    log(`discovery: step=${st.step} clips=${n}/${CLIPS} ${pct !== '' ? pct + '%' : ''}`);
+    if (n >= CLIPS) break;
+    if (Date.now() - t0 > 3 * 3600 * 1000) throw new Error('discovery timed out after 3h');
+    await sleep(60000);
+  }
+  log('clips found');
+
+  // 5. Pink style: the app caches projects in memory and overwrites
+  // project-file edits, so stop the app, edit the file, relaunch.
+  if (PRESET === 'pop-up') {
+    await driver('stop');
+    const styleFile = JSON.parse(fs.readFileSync(path.join(ROOT, 'uchhaal-pink-style.json'), 'utf8'));
+    const projPath = path.join(CONFIG_DIR, appProjectId + '.json');
+    const proj = JSON.parse(fs.readFileSync(projPath, 'utf8'));
+    proj.style = styleFile.style;
+    proj.selectedPresetId = styleFile.selectedPresetId;
+    fs.writeFileSync(projPath, JSON.stringify(proj, null, 2));
+    log('applied Uchhaal pink style (highlight #ff2e93)');
+    await driver('launch');
+    await sleep(5000);
+    await run('node', ['dev-click-card.mjs', appTitle]);
+    await sleep(5000);
+  } else {
+    await driver('preset', PRESET);
+  }
+
+  // 6. Approve all -> titles -> Continue -> Styles -> Next -> Extras -> Next
+  //    (render starts on its own on the results step)
+  await click('Approve all');
+  await sleep(90000); // "Writing titles and hashtags..."
+  await click('Continue');
+  await sleep(5000);
+  await click('Next');
+  await sleep(5000);
+  await click('Next');
+  log('render started');
+
+  // 7. Poll until every clip has a saved output
+  const t1 = Date.now();
+  for (;;) {
+    const out = await driver('wait-outputs', '--timeout-ms', '60000').catch(() => null);
+    const st = await driver('state');
+    const done = Object.keys(st.savedClipPaths || {}).length;
+    log(`render: ${done}/${CLIPS} clips saved`);
+    if (done >= CLIPS) break;
+    if (Date.now() - t1 > 2 * 3600 * 1000) throw new Error('render timed out after 2h');
+    await sleep(60000);
+  }
+
+  // 8. Collect outputs
+  const outDir = path.resolve('outputs');
+  fs.mkdirSync(outDir, { recursive: true });
+  const st = await driver('state');
+  const saved = Object.values(st.savedClipPaths || {});
+  for (const p of saved) {
+    const dest = path.join(outDir, path.basename(p));
+    fs.copyFileSync(p, dest);
+    log('collected:', dest, fs.statSync(dest).size, 'bytes');
+  }
+  const got = fs.readdirSync(outDir).filter((f) => f.endsWith('.mp4'));
+  if (got.length < CLIPS) throw new Error(`only ${got.length}/${CLIPS} outputs collected`);
+  log(`done: ${got.length} clips in ./outputs/`);
+
+  // 9. Batch manifest: FuseClip's own titles, scores and reasons.
+  // savedClipPaths values are in render order, same as viralClips.
+  const projNow = JSON.parse(fs.readFileSync(path.join(CONFIG_DIR, appProjectId + '.json'), 'utf8'));
+  const viral = projNow.viralClips || [];
+  const entries = got.map((file, i) => {
+    const v = viral[i] || {};
+    return {
+      file,
+      title: v.title || v.publishingTitle || v.name || path.basename(file, '.mp4'),
+      score: typeof v.score === 'number' ? v.score : null,
+      reason: v.reason || v.text || '',
+      duration_s: (typeof v.end === 'number' && typeof v.start === 'number')
+        ? Math.round((v.end - v.start) * 100) / 100 : null,
+      size_bytes: fs.statSync(path.join(outDir, file)).size,
+    };
+  });
+  const manifest = {
+    batch_id: BATCH_ID,
+    source: path.basename(absVideo),
+    caption_style: PRESET,
+    created_at: new Date().toISOString(),
+    clips: entries,
+  };
+  fs.writeFileSync(path.join(outDir, `${BATCH_ID}.json`), JSON.stringify(manifest, null, 2));
+  const txt = [
+    `Batch: ${BATCH_ID}`,
+    `Source: ${manifest.source}`,
+    `Caption style: ${PRESET}`,
+    `Created: ${manifest.created_at}`,
+    '',
+    ...entries.map((e, i) => [
+      `${i + 1}. ${e.file}`,
+      `   Title: ${e.title}`,
+      `   Score: ${e.score === null ? 'n/a' : e.score}`,
+      `   Reason: ${e.reason || 'n/a'}`,
+      e.duration_s === null ? '' : `   Duration: ${e.duration_s}s`,
+    ].filter(Boolean).join('\n')),
+    '',
+    'Files in this batch are kept for 24 hours, then deleted.',
+  ].join('\n');
+  fs.writeFileSync(path.join(outDir, `${BATCH_ID}.txt`), txt);
+  log(`manifest written: outputs/${BATCH_ID}.txt and outputs/${BATCH_ID}.json`);
+} catch (e) {
+  console.error('CI RENDER FAILED:', e.message);
+  try { await run('node', ['app-driver.mjs', 'screenshot', 'ci-failure.png']); } catch {}
+  process.exit(1);
+} finally {
+  try { await driver('stop'); } catch {}
+  if (server) { try { process.kill(-server.pid); } catch {} }
+}

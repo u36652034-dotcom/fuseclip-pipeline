@@ -1,0 +1,70 @@
+{
+  "selectedPresetId": "pop-up",
+  "style": {
+    "fontFamily": "\"Montserrat Variable\", \"Noto Sans Devanagari Variable\", \"Noto Sans Arabic Variable\", \"Kohinoor Devanagari\", \"Devanagari Sangam MN\", \"Nirmala UI\", Mangal, \"Noto Sans Devanagari\", \"Noto Nastaliq Urdu\", \"Urdu Typesetting\", \"Geeza Pro\", \"PingFang SC\", \"Hiragino Sans\", \"Yu Gothic\", \"Microsoft YaHei\", \"Malgun Gothic\", \"Apple SD Gothic Neo\", \"Noto Sans CJK SC\", \"Noto Sans CJK JP\", \"Noto Sans CJK KR\", \"Segoe UI\", Arial, \"Noto Sans\", sans-serif",
+    "fontWeight": 900,
+    "fontSize": 3.2,
+    "color": "#FFFFFF",
+    "uppercase": true,
+    "lineHeight": 1.25,
+    "align": "center",
+    "position": "bottom",
+    "positionX": 50,
+    "positionY": 80,
+    "margin": 8,
+    "outline": 0.065,
+    "outlineColor": "#000000",
+    "activeOutline": 0.065,
+    "activeOutlineColor": "#000000",
+    "shadow": 0.6,
+    "shadowColor": "#000000",
+    "background": "none",
+    "backgroundColor": "#e11d48",
+    "backgroundOpacity": 1,
+    "backgroundCornerRadius": 0.2,
+    "wordHighlight": "color",
+    "highlightColor": "#ff2e93",
+    "highlightBackgroundColor": "#000000",
+    "highlightCornerRadius": 0.25,
+    "inactiveOpacity": 1,
+    "wordSpacing": 0.15,
+    "italic": false,
+    "activeItalic": false,
+    "activeUppercase": true,
+    "underlineOffset": 0.08,
+    "underline": false,
+    "underlineColor": "#e11d48",
+    "displayMode": "all",
+    "stickerPalette": [
+      {
+        "bg": "#E6067A",
+        "text": "#FFFFFF"
+      },
+      {
+        "bg": "#F3D400",
+        "text": "#000000"
+      },
+      {
+        "bg": "#111111",
+        "text": "#FFFFFF"
+      }
+    ],
+    "activeBadgeStroke": true,
+    "activeBadgeBorderWidth": 0.05,
+    "activeBadgeBorderColor": "#FFFFFF",
+    "wordAnimation": "pop",
+    "lineAnimation": "none",
+    "highlightAnimation": "none",
+    "stackLines": 3,
+    "maxLines": 1,
+    "wordsPerLine": 4,
+    "emphasisMode": "spoken",
+    "emphasisScale": 1.35,
+    "animationSpeed": 1,
+    "animationDistance": 1,
+    "animationBounce": 1,
+    "animationPopSize": 0.92,
+    "captionVariant": "pop-up",
+    "revealWords": false
+  }
+}

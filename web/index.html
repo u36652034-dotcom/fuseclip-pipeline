@@ -1,0 +1,788 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FuseClip — Project wizard</title>
+<style>
+  * { box-sizing: border-box; }
+  body { font-family: system-ui, sans-serif; margin: 0; background: #111827; color: #f3f4f6; }
+  header { background: #1f2937; padding: 12px 20px; display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+  header h1 { margin: 0; font-size: 19px; }
+  header p { margin: 2px 0 0; color: #9ca3af; font-size: 13px; }
+  a { color: #93c5fd; }
+  main { max-width: 1180px; margin: 0 auto; padding: 16px; }
+  /* Wizard bar — same as the real app: Back | ✓ Select Video → Viral Clips → Edit → Render */
+  .wizardbar { background: #1f2937; border-radius: 10px; padding: 12px 16px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 16px; }
+  .wizardbar .wstep { display: flex; align-items: center; gap: 6px; font-size: 14px; color: #6b7280; padding: 4px 8px; border-radius: 6px; cursor: pointer; border: 0; background: none; }
+  .wizardbar .wstep.done { color: #f3f4f6; }
+  .wizardbar .wstep.current { color: #fff; background: #374151; }
+  .wizardbar .wstep .tick { width: 20px; height: 20px; border-radius: 50%; border: 2px solid #6b7280; display: inline-flex; align-items: center; justify-content: center; font-size: 12px; }
+  .wizardbar .wstep.done .tick { background: #2563eb; border-color: #2563eb; color: #fff; }
+  .wizardbar .wstep.current .tick { border-color: #93c5fd; color: #93c5fd; }
+  .wizardbar .arrow { color: #4b5563; }
+  .step { display: none; }
+  .step.active { display: block; }
+  .cols { display: grid; grid-template-columns: 300px 1fr 300px; gap: 14px; align-items: start; }
+  .cols2 { display: grid; grid-template-columns: 300px 1fr; gap: 14px; align-items: start; }
+  .panel { background: #1f2937; border-radius: 10px; padding: 16px; margin-bottom: 14px; }
+  .panel h2 { margin: 0 0 10px; font-size: 16px; }
+  .panel h3 { margin: 14px 0 6px; font-size: 13px; color: #9ca3af; text-transform: uppercase; letter-spacing: .04em; }
+  label { display: block; font-size: 13px; color: #d1d5db; margin: 8px 0 3px; }
+  input, select, textarea { width: 100%; padding: 8px; border-radius: 6px; border: 1px solid #374151; background: #111827; color: #f3f4f6; }
+  input[type=checkbox] { width: auto; }
+  input:disabled, select:disabled { opacity: .45; }
+  .row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  button { margin-top: 12px; padding: 9px 16px; border: 0; border-radius: 6px; background: #2563eb; color: #fff; cursor: pointer; font-size: 14px; }
+  button:hover { background: #1d4ed8; }
+  button.secondary { background: #374151; }
+  button.secondary:hover { background: #4b5563; }
+  button:disabled { opacity: .5; cursor: default; }
+  .nav { display: flex; justify-content: space-between; margin-top: 4px; }
+  .note { background: #78350f; border-left: 4px solid #f59e0b; padding: 10px 12px; border-radius: 6px; font-size: 13px; margin-top: 10px; }
+  .muted { color: #9ca3af; font-size: 13px; }
+  .small { font-size: 12px; color: #9ca3af; }
+  pre { background: #111827; border-radius: 6px; padding: 12px; overflow: auto; max-height: 300px; font-size: 12.5px; white-space: pre-wrap; word-break: break-word; }
+  video { width: 100%; max-height: 480px; background: #000; border-radius: 8px; display: block; }
+  .video916 { max-width: 360px; margin: 0 auto; }
+  .chip { display: inline-block; background: #374151; border-radius: 999px; padding: 3px 10px; font-size: 12px; color: #d1d5db; }
+  /* Timeline: purple markers positioned by clip start over source duration */
+  .timeline { position: relative; height: 44px; background: #111827; border-radius: 6px; margin-top: 8px; overflow: hidden; }
+  .timeline .tickmark { position: absolute; top: 0; bottom: 0; width: 1px; background: #374151; }
+  .timeline .marker { position: absolute; top: 6px; bottom: 6px; background: #a855f7; border-radius: 3px; cursor: pointer; min-width: 4px; }
+  .timeline .marker.unapproved { background: #4b5563; }
+  .timeline .playhead { position: absolute; top: 0; bottom: 0; width: 2px; background: #f3f4f6; }
+  .cliplist { list-style: none; margin: 8px 0 0; padding: 0; }
+  .cliplist li { background: #111827; border: 1px solid #374151; border-radius: 8px; padding: 10px; margin-bottom: 8px; cursor: pointer; }
+  .cliplist li.selected { border-color: #2563eb; }
+  .cliplist li .t { font-size: 14px; }
+  .cliplist li .m { font-size: 12px; color: #9ca3af; margin-top: 3px; }
+  .stylecard { background: #111827; border: 2px solid #374151; border-radius: 10px; padding: 14px; margin-bottom: 10px; cursor: pointer; text-align: center; }
+  .stylecard.selected { border-color: #2563eb; }
+  .stylecard .preview { font-size: 22px; min-height: 44px; display: flex; align-items: center; justify-content: center; }
+  .stylecard .preview img { max-width: 100%; height: auto; display: block; border-radius: 6px; }
+  .stylecard .preview.mumbai { font-family: Georgia, serif; font-style: italic; }
+  .stylecard .preview.numaya { color: #4ade80; font-weight: 800; }
+  .stylecard .preview.josh { background: #ec4899; color: #fff; font-weight: 700; display: inline-block; padding: 2px 10px; border-radius: 4px; }
+  .stylecard .preview.aks { font-size: 40px; font-weight: 900; letter-spacing: 2px; }
+  .stylecard .name { margin-top: 8px; font-size: 14px; }
+  .stylecard .sub { font-size: 12px; color: #9ca3af; margin-top: 4px; }
+  .tabs { display: flex; border-bottom: 1px solid #374151; margin-bottom: 12px; }
+  .tabs button { background: none; margin: 0 16px 0 0; padding: 8px 2px; color: #9ca3af; border-radius: 0; border-bottom: 2px solid transparent; }
+  .tabs button.active { color: #fff; border-bottom-color: #2563eb; }
+  .capline { display: grid; grid-template-columns: 64px 1fr; gap: 8px; align-items: center; margin-bottom: 6px; }
+  .capline .ts { font-size: 12px; color: #9ca3af; font-family: monospace; }
+  .queue li { display: flex; gap: 10px; align-items: flex-start; }
+  .queue .num { background: #374151; border-radius: 6px; padding: 2px 8px; font-size: 13px; }
+  .queue .bar { height: 6px; background: #374151; border-radius: 3px; margin-top: 6px; overflow: hidden; }
+  .queue .bar i { display: block; height: 100%; background: #2563eb; }
+  .queue li.done .bar i { background: #22c55e; }
+  .queue li.failed .bar i { background: #ef4444; }
+  details.advanced { background: #1f2937; border-radius: 10px; padding: 16px; margin-top: 20px; }
+  details.advanced summary { cursor: pointer; font-size: 15px; }
+  details.advanced section { margin-top: 16px; }
+  .videolist label { display: flex; gap: 8px; align-items: flex-start; background: #111827; border: 1px solid #374151; border-radius: 8px; padding: 10px; margin-bottom: 8px; cursor: pointer; }
+  .videolist input { margin-top: 3px; }
+  .videolist .vn { font-size: 14px; word-break: break-all; }
+  .videolist .vm { font-size: 12px; color: #9ca3af; }
+  @media (max-width: 900px) { .cols, .cols2 { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>FuseClip 0.75.1 — Project wizard</h1>
+    <p>One step at a time, like the real app. Each step's result is handed to the next step on the server — nothing is re-typed.</p>
+  </div>
+  <div>
+    <span id="proj-label" class="chip">No project yet</span>
+    <a href="/live">Live backend</a>
+  </div>
+</header>
+<main>
+  <div class="wizardbar" id="wizardbar">
+    <button class="wstep" data-step="1" onclick="goStep(1)"><span class="tick">1</span> Select Video</button>
+    <span class="arrow">→</span>
+    <button class="wstep" data-step="2" onclick="goStep(2)"><span class="tick">2</span> Viral Clips</button>
+    <span class="arrow">→</span>
+    <button class="wstep" data-step="3" onclick="goStep(3)"><span class="tick">3</span> Edit</button>
+    <span class="arrow">→</span>
+    <button class="wstep" data-step="4" onclick="goStep(4)"><span class="tick">4</span> Render</button>
+  </div>
+  <div id="statusline" class="muted" style="margin-bottom:12px"></div>
+
+  <!-- ============ STEP 1: SELECT VIDEO ============ -->
+  <div class="step" id="step-1">
+    <div class="cols2">
+      <div class="panel">
+        <h2>Select Video</h2>
+        <label>Project name</label>
+        <input id="s1-name" value="001" placeholder="e.g. 001">
+        <label>Source video — pick from this machine</label>
+        <div id="s1-videos" class="videolist"><p class="muted">Loading videos…</p></div>
+        <label>…or paste a full path</label>
+        <input id="s1-path" placeholder="/home/hatch/workspace/downloads/video.mp4">
+        <p class="muted">Videos are looked for in <code>~/workspace/downloads</code> and <code>~/workspace/fuseclip-mcp/outputs</code>.</p>
+      </div>
+      <div class="panel">
+        <h2>Preview</h2>
+        <div id="s1-preview"><p class="muted">Pick a video to preview it here.</p></div>
+        <pre id="s1-probe">No video selected yet.</pre>
+      </div>
+    </div>
+    <div class="nav"><span></span><button onclick="step1Continue()">Continue →</button></div>
+  </div>
+
+  <!-- ============ STEP 2: VIRAL CLIPS ============ -->
+  <div class="step" id="step-2">
+    <div class="cols">
+      <div class="panel">
+        <h2>Viral Clips</h2>
+        <label>Model</label>
+        <select id="s2-model"><option>tiny</option><option>turbo</option><option>base</option><option>small</option></select>
+        <label>Language</label>
+        <select id="s2-lang"><option value="en">English</option><option value="auto">Auto</option></select>
+        <label>Captions</label>
+        <select id="s2-captions"><option value="burn">Burn Captions</option><option value="off">Off — no captions</option></select>
+        <div class="row">
+          <div><label>Clip length (sec)</label><input id="s2-length" type="number" value="30" min="15" max="60"></div>
+          <div><label>Clips</label><input id="s2-count" type="number" value="5" min="1" max="10"></div>
+        </div>
+        <p class="muted">Transcription automatically finds viral clips. Review the results unless approval is enabled. Caption correction and transcription run only for approved clips when Burn Captions is selected.</p>
+        <div id="s2-provider" class="note" style="display:none"></div>
+        <button id="s2-find" onclick="step2Find()">Find viral clips</button>
+        <button id="s2-draft" class="secondary" style="display:none" onclick="step2Find(true)">Use draft candidates instead (labelled draft)</button>
+        <button id="s2-app-start" class="secondary" style="display:none" onclick="step2AppStart()">Start clipping in the FuseClip app</button>
+        <div id="s2-status" class="muted" style="margin-top:10px"></div>
+      </div>
+      <div>
+        <div class="panel">
+          <h2>Player <span class="chip" style="float:right">Face tracking at render</span></h2>
+          <div class="video916"><video id="s2-player" controls preload="metadata"></video></div>
+          <div class="timeline" id="s2-timeline"><p class="muted" style="padding:12px">Timeline appears after viral clips are found.</p></div>
+          <p class="muted" id="s2-timeline-note"></p>
+        </div>
+        <div class="panel">
+          <h2>Found clips — tick to approve</h2>
+          <ul class="cliplist" id="s2-clips"><li class="muted">No clips yet. Press “Find viral clips”.</li></ul>
+        </div>
+      </div>
+      <div class="panel">
+        <h2>Clip &amp; Framing</h2>
+        <label>Aspect ratio</label>
+        <select id="s2-aspect"><option>9:16</option><option>1:1</option><option>16:9</option><option>4:5</option></select>
+        <label>Subject</label>
+        <select id="s2-subject"><option value="face-tracking">Face Tracking</option></select>
+        <label>Quality</label>
+        <select id="s2-quality"><option>1080p</option></select>
+        <div class="note">Face tracking runs in the FuseClip app at render — the app tracks faces itself; this wrapper only hands the project over.</div>
+      </div>
+    </div>
+    <div class="nav"><button class="secondary" onclick="goStep(1)">← Back</button><button onclick="step2Continue()">Continue →</button></div>
+  </div>
+
+  <!-- ============ STEP 3: EDIT ============ -->
+  <div class="step" id="step-3">
+    <div class="cols">
+      <div class="panel">
+        <div class="tabs">
+          <button id="tab-styles" class="active" onclick="showTab('styles')">Styles</button>
+          <button id="tab-extras" onclick="showTab('extras')">Extras</button>
+        </div>
+        <div id="pane-styles">
+          <p class="muted">The app's 18 real caption presets — rendered by FuseClip itself; this page only selects one.</p>
+          <div id="s3-styles"><p class="muted">Loading presets…</p></div>
+        </div>
+        <div id="pane-extras" style="display:none">
+          <label>Watermark image (path on this machine)</label>
+          <input id="s3-wm-image" placeholder="/path/to/logo.png">
+          <label>Music file (path on this machine)</label>
+          <input id="s3-music-file" placeholder="/path/to/music.mp3">
+          <label><input type="checkbox" id="s3-backdrop" disabled> Backdrop</label>
+          <p class="small">Backdrop (blurred background behind the 9:16 frame) has no headless equivalent — the render centre-crops to 9:16 instead. This switch is shown for parity and is not applied.</p>
+        </div>
+      </div>
+      <div>
+        <div class="panel">
+          <h2>Player</h2>
+          <div class="video916"><video id="s3-player" controls preload="metadata"></video></div>
+        </div>
+        <div class="panel">
+          <h2>Clips</h2>
+          <ul class="cliplist" id="s3-clips"></ul>
+        </div>
+        <div class="panel">
+          <h2>Corrected captions <span class="muted" id="s3-capcount"></span></h2>
+          <p class="muted">Edit the text of each line. Times are relative to the start of the selected clip. Only approved clips get corrected captions at render.</p>
+          <div id="s3-captions"><p class="muted">Select a clip above.</p></div>
+          <button class="secondary" onclick="saveCaptions()">Save these caption lines</button>
+        </div>
+      </div>
+      <div class="panel" id="s3-right">
+        <h2>Caption settings</h2>
+        <h3>Typography</h3>
+        <label>Font size <span class="small">(real: ASS font size; blank = preset default)</span></label>
+        <input id="s3-fontsize" type="number" placeholder="preset default" min="10" max="200">
+        <h3>Layout</h3>
+        <label>Lines</label><input value="Auto" disabled>
+        <label>Words</label><input value="Auto" disabled>
+        <label>Max chars</label><input value="Auto" disabled>
+        <label>Align lines</label><input value="Center" disabled>
+        <p class="small">Line/word breaking follows the transcript segments headless — there is no Auto layout engine outside the app.</p>
+        <h3>Position</h3>
+        <label>Horizontal</label><input value="50" disabled>
+        <label>Vertical <span class="small">(real: ASS bottom margin)</span></label>
+        <input id="s3-marginv" type="number" placeholder="80" min="0" max="900">
+        <p class="small">Horizontal position is centre-only headless (ASS alignment 2, bottom centre).</p>
+        <div id="s3-wm-settings" style="display:none">
+          <h3>Watermark settings</h3>
+          <label>Opacity (0–100, real)</label><input id="s3-wm-opacity" type="number" value="70" min="0" max="100">
+          <label>Size</label><input value="20" disabled>
+          <label>Position (real)</label>
+          <select id="s3-wm-position"><option value="top-right">Top right</option><option value="top-left">Top left</option><option value="bottom-right">Bottom right</option><option value="bottom-left">Bottom left</option><option value="center">Center</option></select>
+          <label>Horizontal</label><input value="3" disabled>
+          <label>Vertical</label><input value="3" disabled>
+          <p class="small">Size and H/V offsets are fixed headless (image native size, 10px margin) — only opacity and corner are real.</p>
+        </div>
+        <button class="secondary" onclick="toggleWmSettings()">Watermark settings</button>
+      </div>
+    </div>
+    <div class="nav"><button class="secondary" onclick="goStep(2)">← Back</button><button onclick="step3Next()">Next →</button></div>
+  </div>
+
+  <!-- ============ STEP 4: RENDER ============ -->
+  <div class="step" id="step-4">
+    <div class="cols2">
+      <div class="panel">
+        <h2>Cutting Clips</h2>
+        <ul class="cliplist queue" id="s4-queue"><li class="muted">Nothing to render yet.</li></ul>
+        <button id="s4-start" onclick="step4Start()">Start render</button>
+        <p class="muted">Hands the prepared project to the FuseClip app (video, settings, preset, approved clips). The app itself does the render — face tracking, canvas captions, export. While it works, poll the queue below; finished clips appear here from the app's output location.</p>
+        <div id="s4-status" class="muted"></div>
+      </div>
+      <div class="panel">
+        <h2>Player</h2>
+        <div class="video916"><video id="s4-player" controls preload="metadata"></video></div>
+        <p class="muted" id="s4-player-note">The finished 9:16 clip appears here when it is done. Click a finished queue item to watch it.</p>
+      </div>
+    </div>
+    <div class="nav"><button class="secondary" onclick="goStep(3)">← Back</button><span></span></div>
+  </div>
+
+  <!-- ============ ADVANCED: old single-page tools ============ -->
+  <details class="advanced">
+    <summary>Advanced (all tools) — the old single-page view, kept for direct one-off jobs</summary>
+    <section>
+      <h2>Status</h2>
+      <button onclick="run('status', {}, 'out-status')">Check status</button>
+      <button onclick="run('doctor', {}, 'out-status')">Run doctor</button>
+      <pre id="out-status">Click to check.</pre>
+    </section>
+    <section>
+      <h2>Run a plan (multi-step job)</h2>
+      <label>Plan file path (JSON with a "steps" array)</label><input id="plan-file" placeholder="/path/to/plan.json">
+      <button onclick="run('plan', {plan: val('plan-file')}, 'out-plan')">Validate plan</button>
+      <button onclick="run('run-plan', {plan: val('plan-file')}, 'out-plan')">Run plan</button>
+      <pre id="out-plan"></pre>
+    </section>
+    <section>
+      <h2>Probe a video</h2>
+      <label>Video path</label><input id="probe-input" placeholder="/path/to/video.mp4">
+      <button onclick="run('probe', {input: val('probe-input')}, 'out-probe')">Probe</button>
+      <pre id="out-probe"></pre>
+    </section>
+    <section>
+      <h2>Trim</h2>
+      <label>Video path</label><input id="trim-input" placeholder="/path/to/video.mp4">
+      <div class="row"><div><label>Start (s)</label><input id="trim-start" value="0"></div><div><label>End (s)</label><input id="trim-end" value="5"></div></div>
+      <button onclick="run('trim', {input: val('trim-input'), start: num('trim-start'), end: num('trim-end')}, 'out-trim')">Trim</button>
+      <pre id="out-trim"></pre>
+    </section>
+    <section>
+      <h2>Edit / Export</h2>
+      <label>Video path</label><input id="edit-input" placeholder="/path/to/video.mp4">
+      <div class="row">
+        <div><label>Resize (WxH, optional)</label><input id="edit-resize" placeholder="1080x1920"></div>
+        <div><label>Rotate</label><select id="edit-rotate"><option value="">—</option><option>90</option><option>180</option><option>270</option></select></div>
+        <div><label>Flip</label><select id="edit-flip"><option value="">—</option><option value="h">horizontal</option><option value="v">vertical</option></select></div>
+        <div><label>FPS (optional)</label><input id="edit-fps" placeholder="30"></div>
+      </div>
+      <label>Crop W:H:X:Y (optional)</label><input id="edit-crop" placeholder="1080:1920:0:0">
+      <button onclick="run('edit', {input: val('edit-input'), resize: val('edit-resize') || undefined, rotate: val('edit-rotate') || undefined, flip: val('edit-flip') || undefined, fps: num('edit-fps'), crop: val('edit-crop') || undefined}, 'out-edit')">Edit</button>
+      <div class="row"><div><label>Export preset</label><select id="export-preset"><option>9:16</option><option>1:1</option><option>16:9</option><option>4:5</option></select></div></div>
+      <button onclick="run('export', {input: val('edit-input'), preset: val('export-preset')}, 'out-edit')">Export to preset</button>
+      <pre id="out-edit"></pre>
+    </section>
+    <section>
+      <h2>Transcribe / Captions</h2>
+      <label>Video or transcript path</label><input id="cap-input" placeholder="/path/to/video.mp4">
+      <div class="row"><div><label>Whisper model</label><select id="cap-model"><option>turbo</option><option>tiny</option><option>tiny.en</option><option>base</option><option>base.en</option><option>small</option><option>small.en</option></select></div><div><label>Caption format</label><select id="cap-format"><option>srt</option><option>vtt</option><option>json</option><option>txt</option></select></div></div>
+      <button onclick="run('transcribe', {input: val('cap-input'), model: val('cap-model'), format: val('cap-format')}, 'out-cap')">Transcribe</button>
+      <button onclick="run('captions', {input: val('cap-input'), format: val('cap-format')}, 'out-cap')">Captions (SRT/VTT/…)</button>
+      <p class="muted">Burn-in is NOT done here any more — captions are rendered by the FuseClip app itself (WebCodecs canvas burn). Use the wizard Step 4 to hand a project to the app.</p>
+      <pre id="out-cap"></pre>
+    </section>
+    <section>
+      <h2>Viral clips</h2>
+      <label>Video or transcript path</label><input id="viral-input" placeholder="/path/to/video.mp4">
+      <div class="row"><div><label>Count</label><input id="viral-count" value="5"></div><div><label>Target length (s)</label><input id="viral-target" value="30"></div></div>
+      <button onclick="run('viral-clips', {input: val('viral-input'), count: num('viral-count'), target: num('viral-target')}, 'out-viral')">Find viral clips</button>
+      <pre id="out-viral"></pre>
+      <p class="muted">DRAFT candidates only — deterministic scoring, no LLM. The app's own viral discovery needs a configured AI provider and runs in the app via the driver.</p>
+    </section>
+    <section>
+      <h2>Music / Watermark / Face blur</h2>
+      <label>Video path</label><input id="fx-input" placeholder="/path/to/video.mp4">
+      <label>Music file (for Music)</label><input id="fx-music" placeholder="/path/to/music.mp3">
+      <label>Watermark image (for Watermark)</label><input id="fx-image" placeholder="/path/to/logo.png">
+      <label>Face-blur region X:Y:W:H (for Face blur)</label><input id="fx-region" placeholder="400:300:200:200">
+      <button onclick="run('music', {input: val('fx-input'), music: val('fx-music'), volume: 0.3}, 'out-fx')">Add music</button>
+      <button onclick="run('watermark', {input: val('fx-input'), image: val('fx-image')}, 'out-fx')">Add watermark</button>
+      <button onclick="run('face-blur', {input: val('fx-input'), region: val('fx-region')}, 'out-fx')">Blur region</button>
+      <pre id="out-fx"></pre>
+    </section>
+    <section>
+      <h2>Projects</h2>
+      <label>Project name</label><input id="proj-name" placeholder="My clip">
+      <button onclick="run('projects-create', {name: val('proj-name')}, 'out-proj')">Create project</button>
+      <button onclick="run('projects-list', {}, 'out-proj')">List projects</button>
+      <pre id="out-proj"></pre>
+    </section>
+    <section>
+      <h2>Outputs</h2>
+      <button onclick="refreshOutputs()">Refresh output list</button>
+      <ul id="outputs"></ul>
+    </section>
+    <section>
+      <h2>Open the FuseClip GUI in a browser</h2>
+      <div class="note">There is <strong>no VNC / noVNC server installed here</strong>, so the FuseClip GUI cannot be streamed into this browser directly. The wrapper drives the app over CDP instead — see <code>fuseclip-cli app status</code> / the wizard steps, which launch the app under <code>xvfb-run</code> and drive it headlessly. Or run FuseClip on your own PC.</div>
+      <label>File to open in the GUI (optional)</label><input id="open-target" placeholder="/path/to/video.mp4">
+      <button onclick="run('open', {target: val('open-target') || undefined}, 'out-open')">Open in FuseClip GUI</button>
+      <pre id="out-open"></pre>
+    </section>
+    <section>
+      <h2>What the wrapper does NOT do (the app does it)</h2>
+      <ul>
+        <li>Caption burn-in / rendering — the app's WebCodecs canvas burn with the 18 real caption presets</li>
+        <li>Viral-clip discovery — the app's LLM discovery (Manus / OpenAI-compatible); the wrapper's scorer is DRAFT only</li>
+        <li>Automatic face detection / face-tracking — the app's face tracking at render (the driver hands projects to the app)</li>
+        <li>AI caption fix, caption emphasis selection, and publishing-copy generation</li>
+        <li>Manus / Deepgram transcription unless keys are already set in FuseClip settings</li>
+        <li>Interactive timeline editing, presets UI, and project editing inside the app</li>
+      </ul>
+    </section>
+  </details>
+</main>
+<script>
+  // ---- shared helpers (also used by Advanced) ----
+  function val(id) { const el = document.getElementById(id); return el ? el.value.trim() : ''; }
+  function num(id) { const v = val(id); return v === '' ? undefined : Number(v); }
+  async function run(op, args, outId) {
+    const el = document.getElementById(outId);
+    el.textContent = 'Running…';
+    try {
+      const r = await fetch('/api/run', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ op, args }) });
+      const data = await r.json();
+      el.textContent = JSON.stringify(data, null, 2);
+      refreshOutputs();
+    } catch (e) { el.textContent = 'Error: ' + e.message; }
+  }
+  async function refreshOutputs() {
+    try {
+      const r = await fetch('/api/outputs'); const list = await r.json();
+      document.getElementById('outputs').innerHTML = list.map(o => `<li><a href="${o.url}">${o.name}</a> (${o.size} bytes)</li>`).join('') || '<li>No outputs yet.</li>';
+    } catch (e) { document.getElementById('outputs').innerHTML = '<li>Could not load outputs.</li>'; }
+  }
+  async function api(path, body) {
+    const r = await fetch(path, { method: body === undefined ? 'GET' : 'POST', headers: { 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) });
+    const data = await r.json();
+    if (!r.ok || data.ok === false) throw new Error((data.error && data.error.message) || data.error || ('HTTP ' + r.status));
+    return data;
+  }
+  function fmtTime(s) {
+    if (s == null || isNaN(s)) return '–';
+    const m = Math.floor(s / 60), sec = Math.floor(s % 60);
+    return m + ':' + String(sec).padStart(2, '0');
+  }
+  function esc(s) { return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
+
+  // ---- wizard state: lives on the server, the browser only shows it ----
+  let P = null;           // current project (server-side truth)
+  let currentStep = 1;
+  let selectedClip = 0;  // index into P.viral.clips
+  let renderTimer = null;
+
+  function setStatus(msg) { document.getElementById('statusline').textContent = msg || ''; }
+  function paintBar() {
+    document.querySelectorAll('#wizardbar .wstep').forEach(btn => {
+      const n = Number(btn.dataset.step);
+      btn.classList.toggle('done', (P && P.completedSteps.includes(n)) || n < currentStep);
+      btn.classList.toggle('current', n === currentStep);
+      btn.querySelector('.tick').textContent = (P && P.completedSteps.includes(n)) ? '✓' : n;
+    });
+    document.getElementById('proj-label').textContent = P ? ('Project: ' + P.name + ' (' + P.id + ')') : 'No project yet';
+  }
+  function showStep(n) {
+    currentStep = n;
+    document.querySelectorAll('.step').forEach(d => d.classList.remove('active'));
+    document.getElementById('step-' + n).classList.add('active');
+    paintBar();
+    if (n === 2) paintStep2();
+    if (n === 3) { loadPresets(); paintStep3(); }
+    if (n === 4) paintStep4();
+  }
+  function goStep(n) {
+    // Allow going back freely; going forward needs the earlier step done.
+    if (n > 1 && P && !P.completedSteps.includes(n - 1) && n - 1 > (P.completedSteps.length ? Math.max(...P.completedSteps) : 0)) {
+      setStatus('Finish step ' + (n - 1) + ' first — Continue hands its result to step ' + n + '.');
+      return;
+    }
+    showStep(n);
+  }
+  async function loadProject() {
+    try {
+      const data = await api('/api/project');
+      P = data.project;
+      if (P) {
+        document.getElementById('s1-name').value = P.name || '';
+        if (P.viral && P.viral.settings) {
+          document.getElementById('s2-model').value = P.viral.settings.model || 'tiny';
+          document.getElementById('s2-lang').value = P.viral.settings.language || 'en';
+          document.getElementById('s2-captions').value = P.viral.settings.captionsMode || 'burn';
+          document.getElementById('s2-length').value = P.viral.settings.clipLength || 30;
+          document.getElementById('s2-count').value = P.viral.settings.count || 5;
+          document.getElementById('s2-aspect').value = P.viral.settings.aspect || '9:16';
+        }
+        if (P.edit) {
+          loadPresets();
+          document.getElementById('s3-fontsize').value = P.edit.fontSize || '';
+          document.getElementById('s3-marginv').value = P.edit.marginV || '';
+          document.getElementById('s3-wm-image').value = (P.edit.watermark && P.edit.watermark.image) || '';
+          document.getElementById('s3-wm-opacity').value = (P.edit.watermark && P.edit.watermark.opacity) ?? 70;
+          document.getElementById('s3-wm-position').value = (P.edit.watermark && P.edit.watermark.position) || 'top-right';
+          document.getElementById('s3-music-file').value = (P.edit.music && P.edit.music.file) || '';
+          selectedClip = P.edit.selectedClip || 0;
+        }
+        showStep(P.step || 1);
+        if (P.video) loadVideoLists(P.video.path);
+        setStatus(P.video ? ('Project loaded. Source: ' + P.video.path) : 'Project loaded. Pick a source video in Step 1.');
+      } else {
+        showStep(1);
+        loadVideoLists(null);
+      }
+    } catch (e) { setStatus('Could not load project: ' + e.message); showStep(1); loadVideoLists(null); }
+  }
+  function videoUrl(p) {
+    if (!p) return '';
+    const base = p.split('/').pop();
+    return '/videos/' + encodeURIComponent(base);
+  }
+  async function loadVideoLists(selectedPath) {
+    try {
+      const list = await api('/api/videos');
+      const box = document.getElementById('s1-videos');
+      box.innerHTML = list.map(v =>
+        `<label><input type="radio" name="s1-video" value="${esc(v.path)}" ${v.path === selectedPath ? 'checked' : ''} onchange="s1Pick(this.value)"><span><span class="vn">${esc(v.name)}</span><br><span class="vm">${(v.size / 1048576).toFixed(1)} MB · ${esc(v.path)}</span></span></label>`
+      ).join('') || '<p class="muted">No videos found in ~/workspace/downloads or outputs yet.</p>';
+      if (selectedPath) s1Pick(selectedPath, true);
+    } catch (e) { document.getElementById('s1-videos').innerHTML = '<p class="muted">Could not list videos: ' + esc(e.message) + '</p>'; }
+  }
+  function s1Pick(p, silent) {
+    document.getElementById('s1-path').value = p;
+    const prev = document.getElementById('s1-preview');
+    prev.innerHTML = '<video controls preload="metadata" src="' + videoUrl(p) + '"></video>';
+    if (!silent) document.getElementById('s1-probe').textContent = 'Selected: ' + p + ' — press Continue to probe it.';
+  }
+
+  // ---- Step 1: Select Video → probe hands duration/size to Step 2 ----
+  async function step1Continue() {
+    const path = val('s1-path');
+    if (!path) { setStatus('Pick a video first.'); return; }
+    setStatus('Probing video…');
+    try {
+      const data = await api('/api/wizard/step1', { id: P ? P.id : undefined, name: val('s1-name') || '001', video: path });
+      P = data.project;
+      document.getElementById('s1-probe').textContent = JSON.stringify(data.probe, null, 2);
+      setStatus('✓ Video selected: ' + P.video.duration + 's, ' + P.video.width + '×' + P.video.height + '. Moving to Viral Clips.');
+      showStep(2);
+    } catch (e) { setStatus('Step 1 failed: ' + e.message); }
+  }
+
+  // ---- Step 2: Viral Clips → transcribe + viral-clips, results become Step 3 input ----
+  async function paintProviderBanner() {
+    const box = document.getElementById('s2-provider');
+    const draftBtn = document.getElementById('s2-draft');
+    const appBtn = document.getElementById('s2-app-start');
+    try {
+      const st = await api('/api/app/status');
+      const p = st.provider || {};
+      if (p.configured === false) {
+        box.style.display = '';
+        box.textContent = 'AI Provider Required — Configure the selected AI provider in Settings to find viral clips. The app\'s Start clipping stays disabled until a provider is configured (Manus sign-in, or OpenAI-compatible base URL + model).';
+        draftBtn.style.display = '';
+        appBtn.style.display = 'none';
+      } else {
+        box.style.display = 'none';
+        draftBtn.style.display = 'none';
+        appBtn.style.display = '';
+      }
+    } catch (e) { box.style.display = 'none'; }
+  }
+  function paintStep2() {
+    paintProviderBanner();
+    const v = P && P.video;
+    const player = document.getElementById('s2-player');
+    if (v && player.getAttribute('src') !== videoUrl(v.path)) player.src = videoUrl(v.path);
+    const clips = (P && P.viral && P.viral.clips) || [];
+    const dur = v ? v.duration : 0;
+    const tl = document.getElementById('s2-timeline');
+    if (clips.length && dur) {
+      tl.innerHTML = clips.map((c, i) => {
+        const left = (c.start / dur * 100).toFixed(2), w = Math.max(0.8, (c.end - c.start) / dur * 100).toFixed(2);
+        return `<div class="marker ${c.approved === false ? 'unapproved' : ''}" style="left:${left}%;width:${w}%" title="${esc(c.text.slice(0, 60))} (${fmtTime(c.start)}–${fmtTime(c.end)})" onclick="seekClip(${i})"></div>`;
+      }).join('');
+      document.getElementById('s2-timeline-note').textContent = '✓ Viral clips ready — ' + clips.length + ' clips over ' + fmtTime(dur) + ' of source. Purple markers are the found moments.';
+    }
+    const box = document.getElementById('s2-clips');
+    box.innerHTML = clips.length ? clips.map((c, i) =>
+      `<li onclick="seekClip(${i})"><label style="display:flex;gap:8px;align-items:flex-start;cursor:pointer" onclick="event.stopPropagation()"><input type="checkbox" data-clip="${i}" ${c.approved !== false ? 'checked' : ''} onchange="toggleApprove(${i}, this.checked)"><span><span class="t">${esc(c.text.slice(0, 90))}${c.text.length > 90 ? '…' : ''}</span><br><span class="m">${fmtTime(c.start)} – ${fmtTime(c.end)} · ${c.duration}s · score ${c.score} · ${esc((c.reasons || []).join('; '))}</span></span></label></li>`
+    ).join('') : '<li class="muted">No clips yet. Press “Find viral clips”.</li>';
+  }
+  function seekClip(i) {
+    const c = P.viral.clips[i]; if (!c) return;
+    seekPlayer(document.getElementById('s2-player'), c.start);
+  }
+  function toggleApprove(i, on) { if (P.viral.clips[i]) P.viral.clips[i].approved = on; paintStep2(); }
+  async function step2Find(useDraft) {
+    if (!P || !P.video) { setStatus('Pick a video in Step 1 first.'); return; }
+    const btn = document.getElementById('s2-find');
+    btn.disabled = true;
+    document.getElementById('s2-status').textContent = useDraft ? 'Finding DRAFT candidates (deterministic scoring — NOT the app\'s viral discovery)…' : 'Checking the app\'s AI provider, then finding viral clips…';
+    try {
+      const data = await api('/api/wizard/step2', { id: P.id, useDraft: !!useDraft, settings: {
+        model: val('s2-model'), language: val('s2-lang'), captionsMode: val('s2-captions'),
+        clipLength: Number(val('s2-length') || 30), count: Number(val('s2-count') || 5),
+        aspect: val('s2-aspect'), quality: val('s2-quality'), subject: val('s2-subject'),
+      }});
+      if (data.providerGate) {
+        document.getElementById('s2-status').textContent = 'AI Provider Required — ' + (data.note || 'configure a provider in the app Settings first, or use the draft candidates.');
+        setStatus('Step 2 blocked by the provider gate — nothing was faked. Use the draft candidates, or configure a provider.');
+        paintProviderBanner();
+        btn.disabled = false;
+        return;
+      }
+      if (data.discoveryStartedInApp) {
+        document.getElementById('s2-status').textContent = 'Viral discovery started in the FuseClip app — polling the app for found clips…';
+        setStatus('Discovery is running in the app (transcription + LLM there). This page polls the app state.');
+        pollAppClips();
+        btn.disabled = false;
+        return;
+      }
+      P = data.project;
+      document.getElementById('s2-status').textContent = '✓ ' + (data.draft ? 'DRAFT candidates ready — ' : 'Viral clips ready — ') + P.viral.clips.length + ' found.';
+      setStatus('✓ ' + P.viral.clips.length + (data.draft ? ' DRAFT candidates found (labelled draft).' : ' viral clips found.') + ' Tick the ones to keep, then Continue — they become the Edit step clips.');
+      paintStep2();
+    } catch (e) { document.getElementById('s2-status').textContent = 'Failed: ' + e.message; setStatus('Step 2 failed: ' + e.message); }
+    btn.disabled = false;
+  }
+  async function step2AppStart() {
+    if (!P || !P.video) { setStatus('Pick a video in Step 1 first.'); return; }
+    document.getElementById('s2-status').textContent = 'Starting clipping in the FuseClip app…';
+    try {
+      const data = await api('/api/wizard/step2', { id: P.id, settings: {
+        model: val('s2-model'), language: val('s2-lang'), captionsMode: val('s2-captions'),
+        clipLength: Number(val('s2-length') || 30), count: Number(val('s2-count') || 5),
+        aspect: val('s2-aspect'), quality: val('s2-quality'), subject: val('s2-subject'),
+      }});
+      if (data.discoveryStartedInApp) { document.getElementById('s2-status').textContent = 'Viral discovery started in the FuseClip app — polling the app for found clips…'; pollAppClips(); return; }
+      if (data.providerGate) { document.getElementById('s2-status').textContent = 'AI Provider Required — ' + (data.note || ''); paintProviderBanner(); return; }
+      if (data.project) { P = data.project; paintStep2(); }
+    } catch (e) { document.getElementById('s2-status').textContent = 'Failed: ' + e.message; }
+  }
+  let appPollTimer = null;
+  async function pollAppClips() {
+    if (appPollTimer) clearInterval(appPollTimer);
+    appPollTimer = setInterval(async () => {
+      try {
+        const st = await api('/api/app/state');
+        if (st.clips && st.clips.length) {
+          clearInterval(appPollTimer); appPollTimer = null;
+          P.viral.clips = st.clips.map((c) => ({ ...c, approved: true, text: c.text || c.title || '', reasons: [c.reason || 'Found by the FuseClip app'] }));
+          try { const d = await api('/api/project', { id: P.id, viral: { clips: P.viral.clips }, step: 2, completedSteps: [...new Set([...(P.completedSteps || []), 2])] }); P = d.project; } catch {}
+          document.getElementById('s2-status').textContent = '✓ ' + P.viral.clips.length + ' viral clips found by the FuseClip app.';
+          setStatus('✓ ' + P.viral.clips.length + ' viral clips found by the app. Tick the ones to keep, then Continue.');
+          paintStep2();
+        }
+      } catch {}
+    }, 5000);
+    setTimeout(() => { if (appPollTimer) { clearInterval(appPollTimer); appPollTimer = null; document.getElementById('s2-status').textContent = 'Still waiting on the app — discovery can take a few minutes on a long video. The app state is visible at /api/app/state.'; } }, 600000);
+  }
+  async function step2Continue() {
+    if (!P || !P.viral.clips.length) { setStatus('Find viral clips first.'); return; }
+    try {
+      const approved = P.viral.clips.map((c, i) => c.approved !== false ? i : -1).filter(i => i >= 0);
+      const data = await api('/api/project', { id: P.id, viral: { clips: P.viral.clips }, step: 3, completedSteps: [...new Set([...(P.completedSteps || []), 2])] });
+      P = data.project;
+      setStatus('✓ ' + approved.length + ' approved clips handed to Edit.');
+      showStep(3);
+    } catch (e) { setStatus('Could not save approvals: ' + e.message); }
+  }
+
+  // ---- Step 3: Edit — style + corrected captions, handed to Render ----
+  function clipCaptionLines(idx) {
+    const clip = P.viral.clips[idx]; if (!clip) return [];
+    const saved = P.edit.captions && P.edit.captions[String(idx)];
+    if (saved && saved.length) return saved;
+    return (P.viral.segments || [])
+      .filter(s => s.end > clip.start && s.start < clip.end)
+      .map(s => ({ start: Math.max(0, s.start - clip.start), end: Math.min(clip.end, s.end) - clip.start, text: s.text }));
+  }
+  function paintStep3() {
+    const v = P && P.video;
+    const player = document.getElementById('s3-player');
+    if (v && player.getAttribute('src') !== videoUrl(v.path)) player.src = videoUrl(v.path);
+    const clips = (P && P.viral && P.viral.clips) || [];
+    document.getElementById('s3-clips').innerHTML = clips.length ? clips.map((c, i) =>
+      `<li class="${i === selectedClip ? 'selected' : ''}" onclick="selectClip(${i})"><span class="t">${c.approved === false ? '✗ ' : ''}${esc(c.text.slice(0, 80))}</span><br><span class="m">${fmtTime(c.start)} – ${fmtTime(c.end)} · ${c.duration}s</span></li>`
+    ).join('') : '<li class="muted">No clips — go back to Step 2.</li>';
+    paintCaptions();
+  }
+  function seekPlayer(player, t) {
+    // Seeking before metadata loads silently fails and leaves a black frame.
+    const go = () => { try { player.currentTime = t; player.play().catch(() => {}); } catch {} };
+    if (player.readyState >= 1) go();
+    else player.addEventListener('loadedmetadata', go, { once: true });
+  }
+  function selectClip(i) {
+    selectedClip = i;
+    if (P) P.edit.selectedClip = i;
+    const c = P.viral.clips[i];
+    const player = document.getElementById('s3-player');
+    if (c) seekPlayer(player, c.start);
+    paintStep3();
+  }
+  function paintCaptions() {
+    const lines = clipCaptionLines(selectedClip);
+    document.getElementById('s3-capcount').textContent = lines.length ? ('(' + lines.length + ' lines)') : '';
+    document.getElementById('s3-captions').innerHTML = lines.length ? lines.map((l, i) =>
+      `<div class="capline"><span class="ts">${fmtTime(l.start)}</span><input data-cap="${i}" value="${esc(l.text)}"></div>`
+    ).join('') : '<p class="muted">No caption lines for this clip (no speech in this range, or captions are Off).</p>';
+  }
+  function readCaptionEdits() {
+    const lines = clipCaptionLines(selectedClip);
+    document.querySelectorAll('#s3-captions input[data-cap]').forEach(inp => {
+      const i = Number(inp.dataset.cap);
+      if (lines[i]) lines[i] = { ...lines[i], text: inp.value };
+    });
+    return lines;
+  }
+  async function saveCaptions() {
+    if (!P) return;
+    const lines = readCaptionEdits();
+    try {
+      const caps = { ...(P.edit.captions || {}) }; caps[String(selectedClip)] = lines;
+      const data = await api('/api/project', { id: P.id, edit: { captions: caps, selectedClip } });
+      P = data.project;
+      setStatus('✓ Caption lines saved for clip #' + (selectedClip + 1) + '.');
+    } catch (e) { setStatus('Could not save captions: ' + e.message); }
+  }
+  async function loadPresets() {
+    const box = document.getElementById('s3-styles');
+    try {
+      const data = await api('/api/presets');
+      const presets = data.presets || [];
+      box.innerHTML = presets.map(p =>
+        `<div class="stylecard" data-style="${esc(p.id)}" onclick="pickStyle('${esc(p.id)}')">
+          <div class="preview"><img src="/presets/${esc(p.id)}.gif" alt="${esc(p.label)} preview" loading="lazy"></div><div class="name">${esc(p.label)}</div>
+          <div class="sub">${esc(p.description)}<br><span class="small">Rendered by FuseClip itself.</span></div>
+        </div>`
+      ).join('');
+      pickStyle((P && P.edit && P.edit.style) || 'golden-script', true);
+    } catch (e) { box.innerHTML = '<p class="muted">Could not load presets: ' + esc(e.message) + '</p>'; }
+  }
+  function pickStyle(name, silent) {
+    document.querySelectorAll('.stylecard').forEach(c => c.classList.toggle('selected', c.dataset.style === name));
+    if (P && !silent) P.edit.style = name;
+  }
+  function showTab(which) {
+    document.getElementById('tab-styles').classList.toggle('active', which === 'styles');
+    document.getElementById('tab-extras').classList.toggle('active', which === 'extras');
+    document.getElementById('pane-styles').style.display = which === 'styles' ? '' : 'none';
+    document.getElementById('pane-extras').style.display = which === 'extras' ? '' : 'none';
+  }
+  function toggleWmSettings() {
+    const el = document.getElementById('s3-wm-settings');
+    el.style.display = el.style.display === 'none' ? '' : 'none';
+  }
+  async function step3Next() {
+    if (!P) return;
+    const lines = readCaptionEdits();
+    const caps = { ...(P.edit.captions || {}) }; caps[String(selectedClip)] = lines;
+    try {
+      const data = await api('/api/wizard/step3', { id: P.id, edit: {
+        style: (document.querySelector('.stylecard.selected') || {}).dataset?.style || P.edit.style || 'golden-script',
+        fontSize: num('s3-fontsize') || null, marginV: num('s3-marginv') || null,
+        watermark: { image: val('s3-wm-image'), opacity: Number(val('s3-wm-opacity') || 70), position: val('s3-wm-position') },
+        music: { file: val('s3-music-file'), volume: 30 },
+        captions: caps, selectedClip,
+      }, approvedClips: P.viral.clips.map((c, i) => c.approved !== false ? i : -1).filter(i => i >= 0) });
+      P = data.project;
+      setStatus('✓ Edit choices saved — style, watermark/music and corrected captions handed to Render.');
+      showStep(4);
+    } catch (e) { setStatus('Step 3 failed: ' + e.message); }
+  }
+
+  // ---- Step 4: Render — queue in order, poll the server project ----
+  function paintStep4() {
+    const q = (P && P.render && P.render.queue) || [];
+    const box = document.getElementById('s4-queue');
+    if (!q.length) { box.innerHTML = '<li class="muted">Nothing to render yet — approve clips in Step 2 and press Start render.</li>'; return; }
+    box.innerHTML = q.map((item, i) => {
+      const pct = item.status === 'done' ? 100 : item.status === 'working' || item.status === 'rendering' || item.status === 'handed-to-app' ? 50 : 0;
+      const label = item.status === 'done' ? 'Done — rendered by the FuseClip app' : item.status === 'working' || item.status === 'rendering' ? 'Rendering in the app…' : item.status === 'handed-to-app' ? 'Handed to the FuseClip app — waiting on the app\'s render' : item.status === 'blocked' ? ('Blocked: ' + esc(item.error || 'AI provider not configured')) : item.status === 'failed' ? ('Failed: ' + esc(item.error || '')) : 'Queued';
+      return `<li class="${item.status}" onclick="watchRendered(${i})"><span class="num">#${item.index + 1}</span><span style="flex:1"><span class="t">${esc(item.title)}</span><br><span class="m">${label}</span><span class="bar"><i style="width:${pct}%"></i></span>${item.output ? `<br><span class="m">Finished clip: ${esc(item.output)}</span>` : ''}</span></li>`;
+    }).join('');
+    document.getElementById('s4-status').textContent = P.render.status === 'running' ? 'Rendering…' : P.render.status === 'done' ? '✓ Render finished.' : P.render.status === 'failed' ? 'Render finished with failures — see queue.' : '';
+  }
+  function watchRendered(i) {
+    const item = P.render.queue[i];
+    if (item && item.output) {
+      const player = document.getElementById('s4-player');
+      const base = item.output.split('/').pop();
+      if (player.getAttribute('src') !== videoUrl(base)) player.src = videoUrl(base);
+      seekPlayer(player, 0);
+      document.getElementById('s4-player-note').textContent = 'Finished clip #' + (item.index + 1) + ' is at: ' + item.output;
+    }
+  }
+  async function step4Start() {
+    if (!P) return;
+    const btn = document.getElementById('s4-start');
+    btn.disabled = true;
+    setStatus('Render started — the project is handed to the FuseClip app; this page polls the server for queue status.');
+    try {
+      const data = await api('/api/wizard/step4', { id: P.id });
+      P = data.project;
+      paintStep4();
+      if (renderTimer) clearInterval(renderTimer);
+      renderTimer = setInterval(async () => {
+        try {
+          const d = await api('/api/project?id=' + P.id);
+          P = d.project; paintStep4();
+          if (P.render.status === 'done' || P.render.status === 'failed') {
+            clearInterval(renderTimer); renderTimer = null;
+            btn.disabled = false;
+            setStatus(P.render.status === 'done'
+              ? '✓ Render finished in the app: ' + P.render.queue.filter(q => q.status === 'done').length + ' of ' + P.render.queue.length + ' clips done. Finished paths are shown in the queue.'
+              : 'Render did not finish: ' + (P.render.error || 'see queue.'));
+            refreshOutputs();
+          }
+        } catch {}
+      }, 3000);
+    } catch (e) { setStatus('Render failed to start: ' + e.message); btn.disabled = false; }
+  }
+
+  loadProject();
+  refreshOutputs();
+</script>
+</body>
+</html>
