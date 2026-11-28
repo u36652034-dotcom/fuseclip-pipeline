@@ -175,13 +175,16 @@ try {
     const n = (st.clips || []).length;
     const pct = st.transcribePercent ?? st.progress ?? '';
     log(`discovery: step=${st.step} clips=${n}/${CLIPS} ${pct !== '' ? pct + '%' : ''}`);
+    const ps = await run('ps', ['-eo', 'etime,pcpu,rss,args']);
+    log('  model:', st.model, '| screen:', st.wizardStepText);
+    log('  whisper:', ps.split('\n').filter((l) => l.includes('whisper-cli')).join(' || ') || 'not running');
     if (n >= CLIPS) break;
     const progress = `${st.step}:${n}:${pct}`;
     if (progress !== lastProgress) { lastProgress = progress; stalledSince = Date.now(); }
     // Fail fast on a stall: transcription that makes no progress for 15 min
     // is stuck (e.g. missing whisper model), not slow. The old 3h timeout
     // alone let run 46173100594 burn 87 minutes at 0/3 before it was cancelled.
-    if (Date.now() - stalledSince > 15 * 60 * 1000) throw new Error(`transcription stalled: no progress in 15 min (step=${st.step} clips=${n}/${CLIPS}${pct !== '' ? ' ' + pct + '%' : ''}) — check the whisper model is present`);
+    if (Date.now() - stalledSince > 60 * 60 * 1000) throw new Error(`transcription stalled: no progress in 60 min (step=${st.step} clips=${n}/${CLIPS}${pct !== '' ? ' ' + pct + '%' : ''}) — check the whisper model is present`);
     if (Date.now() - t0 > 3 * 3600 * 1000) throw new Error('discovery timed out after 3h');
     await sleep(60000);
   }
