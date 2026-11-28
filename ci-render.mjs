@@ -61,7 +61,14 @@ async function driver(...args) {
 }
 async function click(text) {
   const out = await run('node', ['dev-click.mjs', text]);
-  return JSON.parse(out);
+  // dev-click.mjs prints a human-readable 'CLICK <label> {...}' line
+  // before the JSON result, and the result itself may be an object or a
+  // plain string — parse the last line that is valid JSON, not all of stdout.
+  const lines = out.trim().split('\n');
+  for (let i = lines.length - 1; i >= 0; i--) {
+    try { return JSON.parse(lines[i]); } catch { /* not JSON, keep looking */ }
+  }
+  throw new Error(`dev-click.mjs returned no JSON for ${JSON.stringify(text)}: ${out.slice(0, 200)}`);
 }
 async function api(p, body) {
   const r = await fetch(API + p, {
@@ -264,7 +271,10 @@ try {
 } catch (e) {
   console.error('CI RENDER FAILED:', e.message);
   try { await run('node', ['app-driver.mjs', 'screenshot', 'ci-failure.png']); } catch {}
-  process.exit(1);
+  // NOTE: process.exit() here would skip the finally cleanup below and
+  // leave the app + server running (that is how a failed run 1 polluted
+  // run 2). Set the exit code and let finally run instead.
+  process.exitCode = 1;
 } finally {
   try { await driver('stop'); } catch {}
   if (server) { try { process.kill(-server.pid); } catch {} }
