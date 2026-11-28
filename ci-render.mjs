@@ -79,10 +79,33 @@ async function waitPort(port, timeoutMs = 30000) {
   throw new Error(`port ${port} did not come up in ${timeoutMs}ms`);
 }
 
+// On a fresh machine the app has never been launched: no settings.json,
+// onboarding not complete, and the app shows the onboarding screen, where
+// the driver's provider setup cannot run (no Settings button). The app
+// also refuses to open a video (provider gate) until a provider is set.
+// Seed settings.json directly from the env credentials before launch:
+// the app adopts it (provider configured, onboarding skipped), which is
+// what unblocks step2. Existing settings are preserved; only the provider
+// keys and the onboarding flag are set. The API key is never logged.
+const SETTINGS_PATH = path.join(os.homedir(), '.config', 'fuseclip', 'settings.json');
+function seedAppSettings() {
+  let s = {};
+  try { s = JSON.parse(fs.readFileSync(SETTINGS_PATH, 'utf8')); } catch { /* fresh install: start empty */ }
+  s.aiProvider = 'openai-compatible';
+  s.openaiCompatibleBaseUrl = BASE_URL;
+  s.openaiCompatibleModel = MODEL;
+  s.openaiCompatibleApiKey = KEY;
+  s.hasCompletedOnboarding = true;
+  fs.mkdirSync(path.dirname(SETTINGS_PATH), { recursive: true });
+  fs.writeFileSync(SETTINGS_PATH, JSON.stringify(s, null, 2));
+  log('seeded app provider settings (base:', BASE_URL, 'model:', MODEL, ')');
+}
 let server = null;
 let appProjectId = null;
 let appTitle = null;
 try {
+  // 0. Seed the app's provider settings first (fresh runners need it).
+  seedAppSettings();
   // 1. Web server (wizard API) + app
   log('starting web server');
   server = spawn('node', ['web/server.mjs'], { cwd: ROOT, stdio: 'ignore', detached: true });
@@ -96,17 +119,21 @@ try {
   const s1 = await api('/api/wizard/step1', { video: absVideo, name });
   const wrapperId = s1.project?.id || s1.id;
   log('wrapper project:', wrapperId);
-  await api('/api/wizard/step2', {
+  const s2 = await api('/api/wizard/step2', {
     id: wrapperId, model: 'tiny', language: 'en', captionsMode: 'burn',
     clipLength: CLIP_LENGTH, count: CLIPS, aspect: '9:16',
     quality: '1080p', subject: 'face-tracking',
+    // the server only reads body.settings — top-level fields are ignored
+    settings: { model: 'tiny', language: 'en', captionsMode: 'burn',
+    clipLength: CLIP_LENGTH, count: CLIPS, aspect: '9:16',
+    quality: '1080p', subject: 'face-tracking' },
   });
   // the app project is the newest one in ~/.config/fuseclip/projects
   const files = fs.readdirSync(CONFIG_DIR)
     .filter((f) => f.startsWith('proj_') && f.endsWith('.json'))
     .map((f) => ({ f, m: fs.statSync(path.join(CONFIG_DIR, f)).mtimeMs }))
     .sort((a, b) => b.m - a.m);
-  if (!files.length) throw new Error('no app project file after step2');
+  if (!files.length) throw new Error('no app project file after step2' + (s2?.providerGate ? ' (provider gate: the app refused to open the video, provider setup did not take)' : ''));
   appProjectId = files[0].f.replace('.json', '');
   appTitle = JSON.parse(fs.readFileSync(path.join(CONFIG_DIR, files[0].f), 'utf8')).title;
   log('app project:', appProjectId, 'title:', appTitle);
