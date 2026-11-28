@@ -113,6 +113,13 @@ let appTitle = null;
 try {
   // 0. Seed the app's provider settings first (fresh runners need it).
   seedAppSettings();
+  // 0b. Fail fast if the whisper tiny model is missing: without it the app
+  // starts transcription and sits at 0/3 forever (that is what killed run
+  // 46173100594 for 87 minutes). The workflow downloads it before step 9.
+  const tinyModel = path.join(os.homedir(), '.cache', 'fuseclip-whisper', 'ggml-tiny.bin');
+  if (!fs.existsSync(tinyModel) || fs.statSync(tinyModel).size < 70000000) {
+    throw new Error(`whisper tiny model missing or too small at ${tinyModel} — the workflow must download ggml-tiny.bin before the render step`);
+  }
   // 1. Web server (wizard API) + app
   log('starting web server');
   server = spawn('node', ['web/server.mjs'], { cwd: ROOT, stdio: 'ignore', detached: true });
@@ -159,12 +166,20 @@ try {
 
   // 4. Poll until the clips are found (transcription is the slow part)
   const t0 = Date.now();
+  let lastProgress = '';
+  let stalledSince = Date.now();
   for (;;) {
     const st = await driver('state');
     const n = (st.clips || []).length;
     const pct = st.transcribePercent ?? st.progress ?? '';
     log(`discovery: step=${st.step} clips=${n}/${CLIPS} ${pct !== '' ? pct + '%' : ''}`);
     if (n >= CLIPS) break;
+    const progress = `${st.step}:${n}:${pct}`;
+    if (progress !== lastProgress) { lastProgress = progress; stalledSince = Date.now(); }
+    // Fail fast on a stall: transcription that makes no progress for 15 min
+    // is stuck (e.g. missing whisper model), not slow. The old 3h timeout
+    // alone let run 46173100594 burn 87 minutes at 0/3 before it was cancelled.
+    if (Date.now() - stalledSince > 15 * 60 * 1000) throw new Error(`transcription stalled: no progress in 15 min (step=${st.step} clips=${n}/${CLIPS}${pct !== '' ? ' ' + pct + '%' : ''}) — check the whisper model is present`);
     if (Date.now() - t0 > 3 * 3600 * 1000) throw new Error('discovery timed out after 3h');
     await sleep(60000);
   }
