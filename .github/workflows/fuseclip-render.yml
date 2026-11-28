@@ -108,13 +108,17 @@ jobs:
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
       - name: Download whisper tiny model (fresh every run)
-        # Always download fresh: the cache failed silently before (its entry
-        # was saved empty and transcription sat at 0/3 for 87 minutes), so no
-        # run trusts a cached copy. ~78 MB, seconds on the runner. The size
-        # check makes a bad download fail loudly here, not later.
+        # Always download fresh into the app's OWN model dir. The app reads
+        # models ONLY from ~/.config/fuseclip/models (userData/models — see
+        # models.ts in the app: no() returns join(userData, "models")). It
+        # never reads ~/.cache/fuseclip-whisper, so the earlier runs put the
+        # model where the app never looks and the app had to self-download
+        # at transcription time — that is where it stalled at 0/3.
+        # ~78 MB, seconds on the runner. The size check makes a bad
+        # download fail loudly here, not later.
         run: |
           set -e
-          MODEL_DIR="$HOME/.cache/fuseclip-whisper"
+          MODEL_DIR="$HOME/.config/fuseclip/models"
           MODEL="$MODEL_DIR/ggml-tiny.bin"
           mkdir -p "$MODEL_DIR"
           echo "downloading ggml-tiny.bin fresh ..."

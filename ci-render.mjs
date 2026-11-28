@@ -114,9 +114,11 @@ try {
   // 0. Seed the app's provider settings first (fresh runners need it).
   seedAppSettings();
   // 0b. Fail fast if the whisper tiny model is missing: without it the app
-  // starts transcription and sits at 0/3 forever (that is what killed run
-  // 46173100594 for 87 minutes). The workflow downloads it before step 9.
-  const tinyModel = path.join(os.homedir(), '.cache', 'fuseclip-whisper', 'ggml-tiny.bin');
+  // starts transcription and sits at 0/3 forever (that is what killed runs
+  // 46173100594 and 46183802953). The app reads models ONLY from its own
+  // models dir (~/.config/fuseclip/models), never from the whisper cache —
+  // the workflow downloads it there before step 9.
+  const tinyModel = path.join(os.homedir(), '.config', 'fuseclip', 'models', 'ggml-tiny.bin');
   if (!fs.existsSync(tinyModel) || fs.statSync(tinyModel).size < 70000000) {
     throw new Error(`whisper tiny model missing or too small at ${tinyModel} — the workflow must download ggml-tiny.bin before the render step`);
   }
