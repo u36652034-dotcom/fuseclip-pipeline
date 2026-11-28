@@ -201,7 +201,7 @@ jobs:
           CLIPS: ${{ inputs.clip_count }}
           PRESET: ${{ inputs.caption_style }}
           CLIP_LENGTH: ${{ inputs.clip_length }}
-        run: node fuseclip-mcp/ci-render.mjs input.mp4
+        run: node ci-render.mjs input.mp4
 
       - name: Free disk (source no longer needed)
         run: rm -f input.mp4 cookies.txt
@@ -219,7 +219,7 @@ jobs:
         run: |
           rclone copy outputs/ "R2:${R2_BUCKET}/clips/${BATCH_ID}/" --progress
           # Mint 24 h presigned download URLs and write status.json
-          python3 fuseclip-mcp/tools/presign.py \
+          python3 tools/presign.py \
             --bucket "$R2_BUCKET" --account "$R2_ACCOUNT_ID" \
             --prefix "clips/${BATCH_ID}" \
             --manifest "outputs/${BATCH_ID}.json" \
