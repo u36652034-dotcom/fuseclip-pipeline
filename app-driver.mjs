@@ -298,7 +298,7 @@ export async function getState() {
     return {
       ok: true, running: true, projectId, targetUrl: url,
       step: project?.step ?? null,
-      wizardStepText: pageText ? pageText.split('\n').slice(0, 12).join(' | ') : null,
+      wizardStepText: pageText ? pageText.split('\n').slice(0, 80).join(' | ') : null,
       model: project?.request?.size ?? null, language: project?.request?.language ?? null,
       captionsMode: combos['Captions'], clipLength: project?.clipLength ?? null,
       clipsCount: project?.clipsCount ?? null, aspectRatio: project?.aspectRatio ?? null,
