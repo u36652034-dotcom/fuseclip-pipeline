@@ -107,35 +107,22 @@ jobs:
           pip3 install --user -q yt-dlp gdown boto3 bgutil-ytdlp-pot-provider
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
-      - name: Cache whisper models
-        uses: actions/cache@v4
-        with:
-          path: ~/.cache/fuseclip-whisper
-          # tiny is ~78 MB; turbo is ~1.6 GB — only cached if a run downloads it
-          # v2: v1's entry was saved empty (nothing ever downloaded the models),
-          # so the cache restored in 1s and transcription sat at 0% forever.
-          key: fuseclip-whisper-v2
-
-      - name: Download whisper tiny model if missing
-        # The cache above only restores what a previous run saved. No step ever
-        # put the model there, so the app started transcription with no model
-        # file and stayed at 0/3 for 87 minutes. Download it explicitly and
-        # verify the size so a bad download fails loudly here, not later.
+      - name: Download whisper tiny model (fresh every run)
+        # Always download fresh: the cache failed silently before (its entry
+        # was saved empty and transcription sat at 0/3 for 87 minutes), so no
+        # run trusts a cached copy. ~78 MB, seconds on the runner. The size
+        # check makes a bad download fail loudly here, not later.
         run: |
           set -e
           MODEL_DIR="$HOME/.cache/fuseclip-whisper"
           MODEL="$MODEL_DIR/ggml-tiny.bin"
           mkdir -p "$MODEL_DIR"
-          if [ -f "$MODEL" ] && [ "$(stat -c%s "$MODEL")" -gt 70000000 ]; then
-            echo "tiny model already present: $(stat -c%s "$MODEL") bytes"
-          else
-            echo "downloading ggml-tiny.bin ..."
-            curl -fL --retry 2 -o "$MODEL" \
-              https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.bin
-            SIZE="$(stat -c%s "$MODEL")"
-            echo "downloaded: $SIZE bytes"
-            [ "$SIZE" -gt 70000000 ] || { echo "ERROR: tiny model download too small ($SIZE bytes)"; exit 1; }
-          fi
+          echo "downloading ggml-tiny.bin fresh ..."
+          curl -fL --retry 2 -o "$MODEL" \
+            https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.bin
+          SIZE="$(stat -c%s "$MODEL")"
+          echo "downloaded: $SIZE bytes"
+          [ "$SIZE" -gt 70000000 ] || { echo "ERROR: tiny model download too small ($SIZE bytes)"; exit 1; }
 
       - name: Set batch id
         run: |
