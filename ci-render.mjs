@@ -246,15 +246,17 @@ try {
   if (got.length < CLIPS) throw new Error(`only ${got.length}/${CLIPS} outputs collected`);
   log(`done: ${got.length} clips in ./outputs/`);
 
-  // 9. Batch manifest: FuseClip's own titles, scores and reasons.
-  // savedClipPaths values are in render order, same as viralClips.
+    // 9. Batch manifest: FuseClip's own titles, hashtags, scores and reasons.
+  // savedClipPaths is keyed by clip id, so match each file to its clip.
   const projNow = JSON.parse(fs.readFileSync(path.join(CONFIG_DIR, appProjectId + '.json'), 'utf8'));
   const viral = projNow.viralClips || [];
-  const entries = got.map((file, i) => {
-    const v = viral[i] || {};
+  const entries = got.map((file) => {
+    const id = Object.keys(st.savedClipPaths).find((k) => path.basename(st.savedClipPaths[k]) === file);
+    const v = viral.find((c) => c.id === id) || {};
     return {
       file,
       title: v.title || v.publishingTitle || v.name || path.basename(file, '.mp4'),
+      hashtags: v.hashtags || [],
       score: typeof v.score === 'number' ? v.score : null,
       reason: v.reason || v.text || '',
       duration_s: (typeof v.end === 'number' && typeof v.start === 'number')
@@ -278,13 +280,15 @@ try {
     '',
     ...entries.map((e, i) => [
       `${i + 1}. ${e.file}`,
+      `   Final video: ${e.file.replace(/\.mp4$/, '.finished.mp4')}`,
       `   Title: ${e.title}`,
+      `   Hashtags: ${e.hashtags.join(' ') || 'n/a'}`,
       `   Score: ${e.score === null ? 'n/a' : e.score}`,
       `   Reason: ${e.reason || 'n/a'}`,
       e.duration_s === null ? '' : `   Duration: ${e.duration_s}s`,
     ].filter(Boolean).join('\n')),
     '',
-    'Files in this batch are kept for 24 hours, then deleted.',
+    '"Final video" is the ClipFinish name, for clips you send to ClipFinish.',
   ].join('\n');
   fs.writeFileSync(path.join(outDir, `${BATCH_ID}.txt`), txt);
   log(`manifest written: outputs/${BATCH_ID}.txt and outputs/${BATCH_ID}.json`);
