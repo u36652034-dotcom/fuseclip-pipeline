@@ -209,15 +209,23 @@ try {
     await driver('preset', PRESET);
   }
 
-  // 6. Approve all -> titles -> Continue -> Styles -> Next -> Extras -> Next
-  //    (render starts on its own on the results step)
-  await click('Approve all');
-  await sleep(90000); // "Writing titles and hashtags..."
-  await click('Continue');
-  await sleep(5000);
-  await click('Next');
-  await sleep(5000);
-  await click('Next');
+    // 6. Approve all -> Continue -> Next -> Next. Wait for each button and
+  //    retry until the click really lands (titles can take longer than 90 s).
+  const clickWhenReady = async (label) => {
+    const t0 = Date.now();
+    for (;;) {
+      const out = await run('node', ['dev-click.mjs', label]);
+      if (out.includes(`CLICK ${label} {"ok":true}`)) { log('clicked:', label); return; }
+      const st = await driver('state');
+      log(`waiting for "${label}" | screen:`, st.wizardStepText);
+      if (Date.now() - t0 > 20 * 60 * 1000) throw new Error(`button "${label}" not clickable after 20 min`);
+      await sleep(30000);
+    }
+  };
+  await clickWhenReady('Approve all');
+  await clickWhenReady('Continue');
+  await clickWhenReady('Next');
+  await clickWhenReady('Next');
   log('render started');
 
   // 7. Poll until every clip has a saved output
@@ -227,6 +235,7 @@ try {
     const st = await driver('state');
     const done = Object.keys(st.savedClipPaths || {}).length;
     log(`render: ${done}/${CLIPS} clips saved`);
+    log('  screen:', st.wizardStepText);  
     if (done >= CLIPS) break;
     if (Date.now() - t1 > 2 * 3600 * 1000) throw new Error('render timed out after 2h');
     await sleep(60000);
