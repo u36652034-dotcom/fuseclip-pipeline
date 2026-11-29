@@ -104,7 +104,7 @@ jobs:
             libatk-bridge2.0-0t64 libcups2t64 libdrm2 libxkbcommon0 \
             libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libgbm1 \
             libpango-1.0-0 libcairo2 libatspi2.0-0
-          pip3 install --user -q yt-dlp gdown boto3 bgutil-ytdlp-pot-provider
+          pip3 install --user -q -U "yt-dlp[default]" gdown boto3 bgutil-ytdlp-pot-provider
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
       - name: Download whisper tiny model (fresh every run)
@@ -174,13 +174,13 @@ jobs:
             # SABR/PO-token note: if YouTube only serves 360p from this
             # datacenter IP, the resolution check below fails the job
             # loudly instead of clipping a low-res file.
-            yt-dlp $COOKIE_ARGS \
+            yt-dlp $COOKIE_ARGS --js-runtimes node \
               -f "bestvideo[height<=1080]+bestaudio/best[height<=1080]" \
               --merge-output-format mp4 -o input.mp4 "$VIDEO_URL"
             HEIGHT=$(ffprobe -v error -select_streams v:0 \
               -show_entries stream=height -of csv=p=0 input.mp4)
             echo "Downloaded height: ${HEIGHT}p"
-            if [ "$HEIGHT" -lt 720 ]; then
+            if [ "$HEIGHT" -lt 1080 ]; then
               echo "ERROR: YouTube only served ${HEIGHT}p from this runner (SABR/bot check). Use a Drive link instead."
               exit 1
             fi
