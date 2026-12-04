@@ -50,10 +50,43 @@ if (!fs.existsSync(VIDEO)) { console.error('video not found:', VIDEO); process.e
 const log = (...a) => console.log(new Date().toISOString(), ...a);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// Transcription WAVs go to the OS tmpdir. On this VM that is a 512 MB
+// tmpfs — a 2 h video needs ~236 MB for the WAV alone, and stale WAVs
+// from earlier runs accumulate there until the next extraction dies with
+// "No space left on device" mid-file (the app then sits at transcribe
+// forever with no whisper running). Point the tmpdir at a disk-backed
+// directory and delete stale transcription WAVs before starting, so the
+// failure cannot recur. Child processes (web server, app, ffmpeg,
+// whisper) inherit TMPDIR from here.
+const SYS_TMP = os.tmpdir();
+const DISK_TMP = path.join(ROOT, '.tmp');
+fs.mkdirSync(DISK_TMP, { recursive: true });
+process.env.TMPDIR = DISK_TMP;
+for (const f of fs.readdirSync(SYS_TMP)) {
+  if (f.startsWith('fuseclip-transcribe-') && f.endsWith('.wav')) {
+    try { fs.unlinkSync(path.join(SYS_TMP, f)); log('removed stale transcription wav:', f); } catch {}
+  }
+}
+log('tmpdir set to disk-backed:', DISK_TMP);
+
 async function run(cmd, args, opts = {}) {
-  const { stdout, stderr } = await execFileP(cmd, args, { cwd: ROOT, ...opts });
-  if (stderr) process.stderr.write(stderr);
-  return stdout;
+  try {
+    const { stdout, stderr } = await execFileP(cmd, args, { cwd: ROOT, ...opts });
+    if (stderr) process.stderr.write(stderr);
+    return stdout;
+  } catch (e) {
+    // execFileP swallows the child's stderr in its message, so a failed
+    // driver call used to report only "Command failed: node app-driver.mjs
+    // state" with no cause. Attach the child's stderr/stdout so the real
+    // reason (e.g. CDP down, app not running) is in the log.
+    // NEVER log secrets: the provider call passes --api-key on the command
+    // line, so redact it (and any sk-... token) from everything included.
+    const redact = (s) => String(s || '')
+      .replace(/--api-key\s+\S+/g, '--api-key <redacted>')
+      .replace(/sk-[A-Za-z0-9_-]{10,}/g, '<redacted>');
+    const detail = (e.stderr || '').trim() || (e.stdout || '').trim();
+    throw new Error(`command failed: ${redact(cmd + ' ' + args.join(' '))}${detail ? ` — ${redact(detail).slice(0, 500)}` : ''} (exit ${e.code ?? '?'})`);
+  }
 }
 async function driver(...args) {
   const out = await run('node', ['app-driver.mjs', ...args]);
@@ -69,6 +102,48 @@ async function click(text) {
     try { return JSON.parse(lines[i]); } catch { /* not JSON, keep looking */ }
   }
   throw new Error(`dev-click.mjs returned no JSON for ${JSON.stringify(text)}: ${out.slice(0, 200)}`);
+}
+
+// AI structured-response failure: the app shows
+// "The AI provider returned an invalid structured response. Please try again."
+// with a "Rerun" button, and the clips it lists are malformed (no valid
+// scores), so "Continue" never becomes clickable. Waiting the full 20 min
+// for "Continue" wastes the run. Detect the error, click "Rerun" (bounded),
+// and fail fast if it keeps failing.
+const AI_ERROR_TEXT = 'The AI provider returned an invalid structured response';
+const MAX_AI_RERUNS = 3;
+let aiReruns = 0;
+
+const hasAiError = (st) => (st.wizardStepText || '').includes(AI_ERROR_TEXT);
+
+// Click "Rerun" once and wait until the AI error clears (up to ~5 min).
+// The caller invokes this whenever it sees the error; the shared counter
+// bounds the total reruns per run. Throws a fail-fast error once the
+// budget is spent, or if the "Rerun" button cannot be clicked.
+async function rerunAi(context) {
+  if (aiReruns >= MAX_AI_RERUNS) {
+    throw new Error(`AI provider (Sensenova) returned an invalid structured response ${MAX_AI_RERUNS} times (${context}) — stopping instead of waiting for "Continue". Check the provider/model and retry the batch.`);
+  }
+  aiReruns++;
+  log(`AI error detected (${context}) — clicking "Rerun" (${aiReruns}/${MAX_AI_RERUNS})`);
+  const out = await run('node', ['dev-click.mjs', 'Rerun']);
+  if (!out.includes('CLICK Rerun {"ok":true}')) {
+    throw new Error(`could not click "Rerun" after AI structured-response failure (${context}): ${out.slice(0, 300)}`);
+  }
+  // Wait until the error clears (the app re-runs the AI call) — up to ~5 min.
+  const t0 = Date.now();
+  for (;;) {
+    const st = await driver('state');
+    if (!hasAiError(st)) { log('AI error cleared after Rerun'); return; }
+    if (Date.now() - t0 > 5 * 60 * 1000) {
+      if (aiReruns >= MAX_AI_RERUNS) {
+        throw new Error(`AI provider (Sensenova) returned an invalid structured response ${MAX_AI_RERUNS} times (${context}) — stopping instead of waiting for "Continue". Check the provider/model and retry the batch.`);
+      }
+      log('AI error still present 5 min after Rerun — will retry');
+      return;
+    }
+    await sleep(30000);
+  }
 }
 async function api(p, body) {
   const r = await fetch(API + p, {
@@ -110,6 +185,7 @@ function seedAppSettings() {
 let server = null;
 let appProjectId = null;
 let appTitle = null;
+const RUN_START = Date.now();
 try {
   // 0. Seed the app's provider settings first (fresh runners need it).
   seedAppSettings();
@@ -129,8 +205,26 @@ try {
   log('launching FuseClip app');
   await driver('launch');
 
-  // 2. Project via the wizard API (proven: step1 + step2 creates the app project)
   const absVideo = path.resolve(VIDEO);
+  // A previous run for this same video may have left an app project behind
+  // (e.g. a run killed mid-discovery). The app reuses the existing project
+  // for the file instead of creating a fresh one, and "Start clipping" is
+  // then disabled because that project is already mid-discovery (step =
+  // transcribe). Remove any stale project for this video so step2 creates
+  // a fresh one. Only this video's projects are removed.
+  if (fs.existsSync(CONFIG_DIR)) {
+    for (const f of fs.readdirSync(CONFIG_DIR).filter((x) => x.startsWith('proj_') && x.endsWith('.json'))) {
+      try {
+        const p = JSON.parse(fs.readFileSync(path.join(CONFIG_DIR, f), 'utf8'));
+        if (p.filePath === absVideo) {
+          fs.unlinkSync(path.join(CONFIG_DIR, f));
+          log('removed stale app project for this video:', f);
+        }
+      } catch { /* unreadable project file — leave it */ }
+    }
+  }
+
+  // 2. Project via the wizard API (proven: step1 + step2 creates the app project)
   const name = path.basename(absVideo, path.extname(absVideo));
   const s1 = await api('/api/wizard/step1', { video: absVideo, name });
   const wrapperId = s1.project?.id || s1.id;
@@ -151,7 +245,15 @@ try {
     .sort((a, b) => b.m - a.m);
   if (!files.length) throw new Error('no app project file after step2' + (s2?.providerGate ? ' (provider gate: the app refused to open the video, provider setup did not take)' : ''));
   appProjectId = files[0].f.replace('.json', '');
-  appTitle = JSON.parse(fs.readFileSync(path.join(CONFIG_DIR, files[0].f), 'utf8')).title;
+  const projFile = JSON.parse(fs.readFileSync(path.join(CONFIG_DIR, files[0].f), 'utf8'));
+  appTitle = projFile.title;
+  // The app must have created a FRESH project for this video. If step2
+  // silently failed (e.g. the app was unresponsive), the newest file is a
+  // stale project from another video — proceeding with it produces
+  // confusing downstream errors. Fail here with a clear message instead.
+  if (projFile.filePath !== absVideo || files[0].m < RUN_START) {
+    throw new Error(`no fresh app project for this video after step2 (newest file ${files[0].f} is for ${projFile.filePath || 'unknown'} at step=${projFile.step || '?'}) — step2 did not create a project; the app may have been unresponsive`);
+  }
   log('app project:', appProjectId, 'title:', appTitle);
 
   // 3. Provider + settings, then start clipping
@@ -162,7 +264,7 @@ try {
   await driver('set', 'clips', String(CLIPS));
   await driver('set', 'clipLength', String(CLIP_LENGTH));
   const st0 = await driver('state');
-  if (!st0.startClippingEnabled) throw new Error('Start clipping is disabled after provider setup: ' + JSON.stringify(st0.provider));
+  if (!st0.startClippingEnabled) throw new Error(`Start clipping is disabled after provider setup (project step=${st0.step}, provider=${JSON.stringify(st0.provider)}) — the app project may be a reused/stale one for this video (already mid-discovery)`);
   log('starting clipping');
   await driver('start-clipping');
 
@@ -175,11 +277,34 @@ try {
     const n = (st.clips || []).length;
     const pct = st.transcribePercent ?? st.progress ?? '';
     log(`discovery: step=${st.step} clips=${n}/${CLIPS} ${pct !== '' ? pct + '%' : ''}`);
-    const ps = await run('ps', ['-eo', 'etime,pcpu,rss,args']);
+    // ps with cputime: whisper's total CPU time only advances while it is
+    // actually transcribing. The driver never returns transcribePercent, so
+    // without this the progress signal is frozen at "transcribe:0:" for the
+    // whole transcription and the 60-min stall fires on any video whose
+    // transcription takes longer than an hour — a false stall.
+    // Match the whisper process precisely: the first arg must be the
+    // whisper-cli binary itself. A plain substring match also catches this
+    // script's own monitoring shells (their command lines contain the
+    // string "whisper-cli"), which report 0 CPU time and freeze the
+    // progress signal the same way.
+    const ps = await run('ps', ['-eo', 'etime,cputime,pcpu,rss,args']);
+    const whisperLine = ps.split('\n').find((l) => {
+      const parts = l.trim().split(/\s+/);
+      return (parts[4] || '').endsWith('/whisper-cli');
+    }) || '';
+    const whisperCpu = whisperLine.trim().split(/\s+/)[1] || '';
     log('  model:', st.model, '| screen:', st.wizardStepText);
-    log('  whisper:', ps.split('\n').filter((l) => l.includes('whisper-cli')).join(' || ') || 'not running');
+    log('  whisper:', whisperLine || 'not running');
+    // The error text overrides the "clips found" break: a non-empty list
+    // together with the invalid-response error means malformed suggestions,
+    // not valid clips. Rerun (bounded) and keep polling.
+    if (hasAiError(st)) {
+      await rerunAi('discovery');
+      stalledSince = Date.now();
+      continue;
+    }
     if (n >= CLIPS) break;
-    const progress = `${st.step}:${n}:${pct}`;
+    const progress = `${st.step}:${n}:${pct}:${whisperCpu}`;
     if (progress !== lastProgress) { lastProgress = progress; stalledSince = Date.now(); }
     // Fail fast on a stall: transcription that makes no progress for 15 min
     // is stuck (e.g. missing whisper model), not slow. The old 3h timeout
@@ -214,9 +339,15 @@ try {
   const clickWhenReady = async (label) => {
     const t0 = Date.now();
     for (;;) {
+      const st = await driver('state');
+      // The clips are malformed — the button will never become clickable.
+      // Rerun the AI call (bounded) instead of burning the 20-min wait.
+      if (hasAiError(st)) {
+        await rerunAi(`waiting for "${label}"`);
+        continue;
+      }
       const out = await run('node', ['dev-click.mjs', label]);
       if (out.includes(`CLICK ${label} {"ok":true}`)) { log('clicked:', label); return; }
-      const st = await driver('state');
       log(`waiting for "${label}" | screen:`, st.wizardStepText);
       if (Date.now() - t0 > 20 * 60 * 1000) throw new Error(`button "${label}" not clickable after 20 min`);
       await sleep(30000);
